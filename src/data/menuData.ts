@@ -605,8 +605,7 @@ export const PICKUP_TIME_SLOTS: string[] = [
   'In 30 minutes',
   'In 1 hour',
   'Tonight 8:00 PM',
-  'Tonight 9:30 PM',
-  'Late Night 11:00 PM',
+  'Tonight 8:30 PM',
 ];
 
 export function getToastBreadSizeLabel(size: number): string {
