@@ -167,7 +167,7 @@ export function LandingPage({
                 <p className="text-xs sm:text-sm font-bold uppercase tracking-wider text-[#064E3B] mb-2.5">
                   {standConfig.campusLocation} ·{' '}
                   <span className={standConfig.isOpen ? 'text-[#047857]' : 'text-[#DC2626]'}>
-                    {standConfig.isOpen ? 'Sizzling Open Now · 11 AM – 11:30 PM' : 'Kitchen Paused'}
+                    {standConfig.isOpen ? 'Sizzling Open Now · Mon–Fri 11 AM–9 PM · Sat 3–9 PM · Sun 5–9 PM' : 'Kitchen Paused'}
                   </span>
                 </p>
 
