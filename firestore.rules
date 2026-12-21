@@ -1,0 +1,844 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdminEmailNoLookup() {
+      return isVerified() && request.auth.token.email == 'mmumu.bashir1@gmail.com';
+    }
+
+    function isAdmin() {
+      return isAdminEmailNoLookup() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isStandOwner() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/standConfig/main) &&
+        get(/databases/$(database)/documents/standConfig/main).data.ownerUid == request.auth.uid
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidStandConfig(data) {
+      return data.keys().hasAll([
+        'standName', 'campusLocation', 'isOpen', 'prepTimeMinutes',
+        'bankName', 'accountNumber', 'accountName',
+        'useExternalBookingLink', 'externalBookingUrl', 'ownerUid', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'standName', 'campusLocation', 'isOpen', 'prepTimeMinutes',
+        'bankName', 'accountNumber', 'accountName',
+        'useExternalBookingLink', 'externalBookingUrl', 'ownerUid', 'updatedAt'
+      ]) &&
+      data.standName is string && data.standName.size() >= 2 && data.standName.size() <= 80 &&
+      data.campusLocation is string && data.campusLocation.size() >= 3 && data.campusLocation.size() <= 120 &&
+      data.isOpen is bool &&
+      data.prepTimeMinutes is number && data.prepTimeMinutes >= 1 && data.prepTimeMinutes <= 120 &&
+      data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 80 &&
+      data.accountNumber is string && data.accountNumber.size() == 10 && data.accountNumber.matches('^[0-9]{10}$') &&
+      data.accountName is string && data.accountName.size() >= 2 && data.accountName.size() <= 100 &&
+      data.useExternalBookingLink is bool &&
+      data.externalBookingUrl is string && data.externalBookingUrl.size() <= 300 &&
+      isValidId(data.ownerUid) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+        'orderCode', 'standOwnerUid', 'fulfillmentType', 'campusSpot',
+        'pickupWindow', 'itemsSummary', 'totalAmountNaira',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'standOwnerUid', 'fulfillmentType', 'campusSpot',
+        'pickupWindow', 'itemsSummary', 'totalAmountNaira',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.fulfillmentType in ['pickup', 'delivery'] &&
+      data.campusSpot is string && data.campusSpot.size() >= 2 && data.campusSpot.size() <= 100 &&
+      data.pickupWindow is string && data.pickupWindow.size() >= 2 && data.pickupWindow.size() <= 60 &&
+      data.itemsSummary is list && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 15 &&
+      data.itemsSummary[0] is string && data.itemsSummary[0].size() >= 2 && data.itemsSummary[0].size() <= 240 &&
+      data.totalAmountNaira is number && data.totalAmountNaira >= 100 && data.totalAmountNaira <= 500000 &&
+      data.status in ['pending_transfer', 'confirmed', 'cooking', 'ready', 'completed', 'cancelled'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidOrderContact(data) {
+      return data.keys().hasAll([
+        'orderCode', 'standOwnerUid', 'customerName', 'customerPhone',
+        'transferSenderName', 'transferNote', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'standOwnerUid', 'customerName', 'customerPhone',
+        'transferSenderName', 'transferNote', 'createdAt'
+      ]) &&
+      data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+      data.customerPhone is string && data.customerPhone.size() >= 7 && data.customerPhone.size() <= 20 && data.customerPhone.matches('^[0-9+\\-\\s]{7,20}$') &&
+      data.transferSenderName is string && data.transferSenderName.size() >= 2 && data.transferSenderName.size() <= 80 &&
+      data.transferNote is string && data.transferNote.size() <= 200 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidOrderStatus(data) {
+      return data.keys().hasAll([
+        'orderCode', 'standOwnerUid', 'status', 'totalAmountNaira',
+        'itemCount', 'fulfillmentType', 'pickupWindow', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'standOwnerUid', 'status', 'totalAmountNaira',
+        'itemCount', 'fulfillmentType', 'pickupWindow', 'updatedAt'
+      ]) &&
+      data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.status in ['pending_transfer', 'confirmed', 'cooking', 'ready', 'completed', 'cancelled'] &&
+      data.totalAmountNaira is number && data.totalAmountNaira >= 100 && data.totalAmountNaira <= 500000 &&
+      data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 50 &&
+      data.fulfillmentType in ['pickup', 'delivery'] &&
+      data.pickupWindow is string && data.pickupWindow.size() >= 2 && data.pickupWindow.size() <= 60 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSeasonalSpecial(data) {
+      return data.keys().hasAll([
+        'title', 'description', 'tag', 'priceNaira',
+        'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'description', 'tag', 'priceNaira',
+        'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+      data.description is string && data.description.size() >= 4 && data.description.size() <= 200 &&
+      data.tag is string && data.tag.size() >= 2 && data.tag.size() <= 40 &&
+      data.priceNaira is number && data.priceNaira >= 50 && data.priceNaira <= 50000 &&
+      data.isActive is bool &&
+      isValidId(data.ownerUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidReferralSummary(data) {
+      return data.keys().hasAll([
+        'referralCode', 'standOwnerUid', 'completedReferralsCount',
+        'bonusPoints', 'lastCompletedOrderCode', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'referralCode', 'standOwnerUid', 'completedReferralsCount',
+        'bonusPoints', 'lastCompletedOrderCode', 'createdAt', 'updatedAt'
+      ]) &&
+      data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24 && data.referralCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.completedReferralsCount is number && data.completedReferralsCount >= 0 && data.completedReferralsCount <= 10000 &&
+      data.bonusPoints is number && data.bonusPoints >= 0 && data.bonusPoints <= 1000000 &&
+      data.lastCompletedOrderCode is string && data.lastCompletedOrderCode.size() <= 24 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidReferralClaim(data) {
+      return data.keys().hasAll([
+        'orderCode', 'referralCode', 'standOwnerUid',
+        'bonusPoints', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'referralCode', 'standOwnerUid',
+        'bonusPoints', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24 && data.referralCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.bonusPoints is number && data.bonusPoints == 50 &&
+      data.status in ['pending', 'awarded', 'cancelled'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGroupOrder(data) {
+      return data.keys().hasAll([
+        'groupId', 'standOwnerUid', 'hostName',
+        'status', 'checkoutOrderCode', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'groupId', 'standOwnerUid', 'hostName',
+        'status', 'checkoutOrderCode', 'createdAt', 'updatedAt'
+      ]) &&
+      data.groupId is string && data.groupId.size() >= 4 && data.groupId.size() <= 24 && data.groupId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.hostName is string && data.hostName.size() >= 2 && data.hostName.size() <= 80 &&
+      data.status in ['open', 'checked_out'] &&
+      data.checkoutOrderCode is string && data.checkoutOrderCode.size() <= 24 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGroupOrderItem(data) {
+      return data.keys().hasAll([
+        'id', 'groupId', 'title', 'summary',
+        'unitPriceNaira', 'quantity', 'kind', 'addedBy',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'groupId', 'title', 'summary',
+        'unitPriceNaira', 'quantity', 'kind', 'addedBy',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.groupId is string && data.groupId.size() >= 4 && data.groupId.size() <= 24 && data.groupId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+      data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 260 &&
+      data.unitPriceNaira is number && data.unitPriceNaira >= 100 && data.unitPriceNaira <= 200000 &&
+      data.quantity is number && data.quantity >= 1 && data.quantity <= 20 &&
+      data.kind in ['combo', 'custom'] &&
+      data.addedBy is string && data.addedBy.size() >= 2 && data.addedBy.size() <= 40 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidOrderRating(data) {
+      return data.keys().hasAll([
+        'orderCode', 'standOwnerUid', 'rating',
+        'comment', 'itemsSummary', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'standOwnerUid', 'rating',
+        'comment', 'itemsSummary', 'createdAt'
+      ]) &&
+      data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+      data.comment is string && data.comment.size() <= 240 &&
+      data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 240 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidSiteVisit(data) {
+      return data.keys().hasAll([
+        'sessionId', 'standOwnerUid', 'dateKey',
+        'hasOrdered', 'orderCode', 'entryRoute', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'sessionId', 'standOwnerUid', 'dateKey',
+        'hasOrdered', 'orderCode', 'entryRoute', 'createdAt', 'updatedAt'
+      ]) &&
+      data.sessionId is string && data.sessionId.size() >= 4 && data.sessionId.size() <= 64 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.standOwnerUid) &&
+      data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.hasOrdered is bool &&
+      data.orderCode is string && data.orderCode.size() <= 24 &&
+      data.entryRoute is string && data.entryRoute.size() >= 1 && data.entryRoute.size() <= 40 && data.entryRoute.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidVendorMenu(data) {
+      return data.keys().hasAll([
+        'id', 'title', 'subtitle', 'isActive',
+        'sortOrder', 'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'title', 'subtitle', 'isActive',
+        'sortOrder', 'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+      data.subtitle is string && data.subtitle.size() <= 160 &&
+      data.isActive is bool &&
+      data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+      isValidId(data.ownerUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidVendorMenuItem(data) {
+      return data.keys().hasAll([
+        'id', 'menuId', 'name', 'description',
+        'portionLabel', 'priceNaira', 'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'menuId', 'name', 'description',
+        'portionLabel', 'priceNaira', 'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.menuId is string && data.menuId.size() >= 1 && data.menuId.size() <= 64 && data.menuId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.description is string && data.description.size() <= 200 &&
+      data.portionLabel is string && data.portionLabel.size() <= 40 &&
+      data.priceNaira is number && data.priceNaira >= 50 && data.priceNaira <= 200000 &&
+      data.isActive is bool &&
+      isValidId(data.ownerUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'email', 'preferredHall',
+        'preferredSpice', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'displayName', 'email', 'preferredHall',
+        'preferredSpice', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+      data.preferredHall is string && data.preferredHall.size() <= 80 &&
+      data.preferredSpice in ['Mild Pepper', 'Campus Classic (Medium)', 'Extra Ata Rodo (Hot)'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSavedKitchenNote(data) {
+      return data.keys().hasAll([
+        'id', 'userUid', 'kind', 'title', 'summary', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userUid', 'kind', 'title', 'summary', 'createdAt'
+      ]) &&
+      data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.userUid) &&
+      data.kind in ['bowl_3d', 'research', 'search_match', 'decision'] &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+      data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 600 &&
+      data.createdAt is timestamp;
+    }
+
+    // --- Connection Check Document ---
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- Admin Role Documents ---
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerified() && request.auth.uid == adminId;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // --- Stand Public Configuration ---
+    match /standConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+      allow create: if isValidId(configId) &&
+        configId == 'main' &&
+        isVerified() &&
+        isValidStandConfig(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || !exists(/databases/$(database)/documents/standConfig/main));
+      allow update: if isValidId(configId) &&
+        configId == 'main' &&
+        isValidStandConfig(incoming()) &&
+        isStandOwner() &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'standName', 'campusLocation', 'isOpen', 'prepTimeMinutes',
+          'bankName', 'accountNumber', 'accountName',
+          'useExternalBookingLink', 'externalBookingUrl', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- Non-PII Orders (Single-doc get by orderCode for real-time student lookup; list restricted to operator) ---
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isAdminEmailNoLookup() || (
+        isVerified() && resource.data.standOwnerUid == request.auth.uid
+      );
+      allow create: if isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().orderCode == orderId &&
+        incoming().status == 'pending_transfer' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == get(/databases/$(database)/documents/standConfig/main).data.ownerUid) ||
+          (!exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == 'bootstrap')
+        ) &&
+        existsAfter(/databases/$(database)/documents/orderContacts/$(orderId)) &&
+        existsAfter(/databases/$(database)/documents/orderStatus/$(orderId));
+      allow update: if isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        (isAdmin() || (isVerified() && existing().standOwnerUid == request.auth.uid)) &&
+        incoming().orderCode == existing().orderCode &&
+        incoming().standOwnerUid == existing().standOwnerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        ((existing().status != 'completed' && existing().status != 'cancelled') || isAdmin());
+      allow delete: if false;
+    }
+
+    // --- Isolated Customer Contact & Transfer PII (Operator Only) ---
+    match /orderContacts/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (isVerified() && existing().standOwnerUid == request.auth.uid)
+      );
+      allow list: if isAdminEmailNoLookup() || (
+        isVerified() && resource.data.standOwnerUid == request.auth.uid
+      );
+      allow create: if isValidId(orderId) &&
+        isValidOrderContact(incoming()) &&
+        incoming().orderCode == orderId &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(orderId));
+      allow update, delete: if false;
+    }
+
+    // --- Public Non-PII Live Order Status Tracker ---
+    match /orderStatus/{orderCode} {
+      allow get: if isValidId(orderCode);
+      allow list: if false;
+      allow create: if isValidId(orderCode) &&
+        isValidOrderStatus(incoming()) &&
+        incoming().orderCode == orderCode &&
+        incoming().status == 'pending_transfer' &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(orderCode));
+      allow update: if isValidId(orderCode) &&
+        isValidOrderStatus(incoming()) &&
+        (isAdmin() || (isVerified() && existing().standOwnerUid == request.auth.uid)) &&
+        incoming().orderCode == existing().orderCode &&
+        incoming().standOwnerUid == existing().standOwnerUid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Seasonal Specials (Active items readable by public; full CRUD restricted to stand owner/admin) ---
+    match /specials/{specialId} {
+      allow get: if isValidId(specialId) && (
+        existing().isActive == true ||
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if resource.data.isActive == true ||
+        isAdminEmailNoLookup() ||
+        (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(specialId) &&
+        isVerified() &&
+        isValidSeasonalSpecial(incoming()) &&
+        isStandOwner() &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(specialId) &&
+        isValidSeasonalSpecial(incoming()) &&
+        (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid)) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'tag', 'priceNaira', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isValidId(specialId) && (
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+    }
+
+    // --- Student Referral Summaries (Non-PII; only stand owner/admin may increment points) ---
+    match /referrals/{referralCode} {
+      allow get: if isValidId(referralCode);
+      allow list: if isAdminEmailNoLookup() || (
+        isVerified() && resource.data.standOwnerUid == request.auth.uid
+      );
+      allow create: if isValidId(referralCode) &&
+        isValidReferralSummary(incoming()) &&
+        incoming().referralCode == referralCode &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isStandOwner() ||
+          (
+            incoming().completedReferralsCount == 0 &&
+            incoming().bonusPoints == 0 &&
+            incoming().lastCompletedOrderCode == ''
+          )
+        );
+      allow update: if isValidId(referralCode) &&
+        isValidReferralSummary(incoming()) &&
+        isStandOwner() &&
+        incoming().referralCode == existing().referralCode &&
+        incoming().standOwnerUid == existing().standOwnerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'completedReferralsCount', 'bonusPoints', 'lastCompletedOrderCode', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- Referral Claims (Atomically linked to new orders; awarded only by stand operator on order completion) ---
+    match /referralClaims/{orderCode} {
+      allow get: if isValidId(orderCode);
+      allow list: if isAdminEmailNoLookup() || (
+        isVerified() && resource.data.standOwnerUid == request.auth.uid
+      );
+      allow create: if isValidId(orderCode) &&
+        isValidReferralClaim(incoming()) &&
+        incoming().orderCode == orderCode &&
+        incoming().status == 'pending' &&
+        incoming().bonusPoints == 50 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == get(/databases/$(database)/documents/standConfig/main).data.ownerUid) ||
+          (!exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == 'bootstrap')
+        ) &&
+        existsAfter(/databases/$(database)/documents/orders/$(orderCode));
+      allow update: if isValidId(orderCode) &&
+        isValidReferralClaim(incoming()) &&
+        (isAdmin() || (isVerified() && existing().standOwnerUid == request.auth.uid)) &&
+        incoming().orderCode == existing().orderCode &&
+        incoming().referralCode == existing().referralCode &&
+        incoming().standOwnerUid == existing().standOwnerUid &&
+        incoming().bonusPoints == existing().bonusPoints &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        (existing().status == 'pending' || isAdmin());
+      allow delete: if false;
+    }
+
+    // --- Shared Group Orders (Multiple students collaborate on a shared cart via link) ---
+    match /groupOrders/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if false;
+      allow create: if isValidId(groupId) &&
+        isValidGroupOrder(incoming()) &&
+        incoming().groupId == groupId &&
+        incoming().status == 'open' &&
+        incoming().checkoutOrderCode == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == get(/databases/$(database)/documents/standConfig/main).data.ownerUid) ||
+          (!exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == 'bootstrap')
+        );
+      allow update: if isValidId(groupId) &&
+        isValidGroupOrder(incoming()) &&
+        existing().status == 'open' &&
+        incoming().status == 'checked_out' &&
+        incoming().groupId == existing().groupId &&
+        incoming().standOwnerUid == existing().standOwnerUid &&
+        incoming().hostName == existing().hostName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'checkoutOrderCode', 'updatedAt'
+        ]) &&
+        incoming().checkoutOrderCode.size() >= 4 &&
+        existsAfter(/databases/$(database)/documents/orders/$(incoming().checkoutOrderCode));
+      allow delete: if false;
+
+      match /items/{itemId} {
+        allow get: if isValidId(groupId) &&
+          isValidId(itemId) &&
+          exists(/databases/$(database)/documents/groupOrders/$(groupId));
+        allow list: if resource.data.groupId == groupId;
+        allow create: if isValidId(groupId) &&
+          isValidId(itemId) &&
+          isValidGroupOrderItem(incoming()) &&
+          incoming().id == itemId &&
+          incoming().groupId == groupId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          getAfter(/databases/$(database)/documents/groupOrders/$(groupId)).data.status == 'open';
+        allow update: if isValidId(groupId) &&
+          isValidId(itemId) &&
+          isValidGroupOrderItem(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().groupId == existing().groupId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']) &&
+          get(/databases/$(database)/documents/groupOrders/$(groupId)).data.status == 'open';
+        allow delete: if isValidId(groupId) &&
+          isValidId(itemId) &&
+          get(/databases/$(database)/documents/groupOrders/$(groupId)).data.status == 'open';
+      }
+    }
+
+    // --- Completed Order Bowl Ratings (1:1 per completed order; listed by stand operator) ---
+    match /orderRatings/{orderCode} {
+      allow get: if isValidId(orderCode);
+      allow list: if isAdminEmailNoLookup() || (
+        isVerified() && resource.data.standOwnerUid == request.auth.uid
+      );
+      allow create: if isValidId(orderCode) &&
+        isValidOrderRating(incoming()) &&
+        incoming().orderCode == orderCode &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/orders/$(orderCode)) &&
+        get(/databases/$(database)/documents/orders/$(orderCode)).data.status == 'completed' &&
+        incoming().standOwnerUid == get(/databases/$(database)/documents/orders/$(orderCode)).data.standOwnerUid;
+      allow update, delete: if false;
+    }
+
+    // --- Anonymous Session Site Visits (Visitors vs Customers Analytics) ---
+    match /siteVisits/{visitId} {
+      allow get: if isValidId(visitId);
+      allow list: if isAdminEmailNoLookup() || (
+        isVerified() && resource.data.standOwnerUid == request.auth.uid
+      );
+      allow create: if isValidId(visitId) &&
+        isValidSiteVisit(incoming()) &&
+        incoming().sessionId == visitId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == get(/databases/$(database)/documents/standConfig/main).data.ownerUid) ||
+          (!exists(/databases/$(database)/documents/standConfig/main) &&
+           incoming().standOwnerUid == 'bootstrap')
+        ) &&
+        (
+          (incoming().hasOrdered == false && incoming().orderCode == '') ||
+          (incoming().hasOrdered == true &&
+           incoming().orderCode.size() >= 4 &&
+           incoming().orderCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+           existsAfter(/databases/$(database)/documents/orders/$(incoming().orderCode)))
+        );
+      allow update: if isValidId(visitId) &&
+        isValidSiteVisit(incoming()) &&
+        existing().hasOrdered == false &&
+        incoming().hasOrdered == true &&
+        incoming().orderCode.size() >= 4 &&
+        incoming().orderCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        existsAfter(/databases/$(database)/documents/orders/$(incoming().orderCode)) &&
+        incoming().sessionId == existing().sessionId &&
+        incoming().standOwnerUid == existing().standOwnerUid &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().entryRoute == existing().entryRoute &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['hasOrdered', 'orderCode', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Vendor-Added Custom Menus (Separated from the 9 built-in menus) ---
+    match /vendorMenus/{menuId} {
+      allow get: if isValidId(menuId) && (
+        existing().isActive == true ||
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if resource.data.isActive == true ||
+        isAdminEmailNoLookup() ||
+        (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(menuId) &&
+        isVerified() &&
+        isValidVendorMenu(incoming()) &&
+        isStandOwner() &&
+        incoming().id == menuId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(menuId) &&
+        isValidVendorMenu(incoming()) &&
+        (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid)) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'isActive', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isValidId(menuId) && (
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+    }
+
+    // --- Dishes inside Vendor-Added Custom Menus ---
+    match /vendorMenuItems/{itemId} {
+      allow get: if isValidId(itemId) && (
+        existing().isActive == true ||
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if resource.data.isActive == true ||
+        isAdminEmailNoLookup() ||
+        (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(itemId) &&
+        isVerified() &&
+        isValidVendorMenuItem(incoming()) &&
+        isStandOwner() &&
+        incoming().id == itemId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/vendorMenus/$(incoming().menuId)) &&
+        (isAdmin() || get(/databases/$(database)/documents/vendorMenus/$(incoming().menuId)).data.ownerUid == request.auth.uid);
+      allow update: if isValidId(itemId) &&
+        isValidVendorMenuItem(incoming()) &&
+        (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid)) &&
+        incoming().id == existing().id &&
+        incoming().menuId == existing().menuId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'portionLabel', 'priceNaira', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isValidId(itemId) && (
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+    }
+
+    function isValidDailySpecial(data) {
+      return data.keys().hasAll([
+        'id', 'dayOfWeek', 'dayLabel', 'title', 'subtitle', 'description',
+        'badge', 'priceNaira', 'originalPriceNaira', 'imageUrl', 'isActive',
+        'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'dayOfWeek', 'dayLabel', 'title', 'subtitle', 'description',
+        'badge', 'priceNaira', 'originalPriceNaira', 'imageUrl', 'isActive',
+        'ownerUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.dayOfWeek is int && data.dayOfWeek >= 0 && data.dayOfWeek <= 6 &&
+      data.dayLabel in ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+      data.subtitle is string && data.subtitle.size() <= 140 &&
+      data.description is string && data.description.size() >= 4 && data.description.size() <= 240 &&
+      data.badge is string && data.badge.size() >= 2 && data.badge.size() <= 40 &&
+      data.priceNaira is number && data.priceNaira >= 50 && data.priceNaira <= 200000 &&
+      data.originalPriceNaira is number && data.originalPriceNaira >= 0 && data.originalPriceNaira <= 200000 &&
+      data.imageUrl is string && data.imageUrl.size() <= 300 &&
+      data.isActive is bool &&
+      isValidId(data.ownerUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // --- Day-of-Week Rotating Today's Specials ---
+    match /dailySpecials/{specialId} {
+      allow get: if isValidId(specialId) && (
+        existing().isActive == true ||
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if resource.data.isActive == true ||
+        isAdminEmailNoLookup() ||
+        (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(specialId) &&
+        isVerified() &&
+        isValidDailySpecial(incoming()) &&
+        isStandOwner() &&
+        incoming().id == specialId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(specialId) &&
+        isValidDailySpecial(incoming()) &&
+        (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid)) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'dayOfWeek', 'dayLabel', 'title', 'subtitle', 'description',
+          'badge', 'priceNaira', 'originalPriceNaira', 'imageUrl', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isValidId(specialId) && (
+        isAdmin() ||
+        (isVerified() && existing().ownerUid == request.auth.uid)
+      );
+    }
+
+    // --- Owner-Isolated Google User Profiles & Saved Kitchen Notes ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isVerified() &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isVerified() &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'preferredHall', 'preferredSpice', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /kitchenNotes/{noteId} {
+        allow get: if isValidId(userId) &&
+          isValidId(noteId) &&
+          isVerified() &&
+          request.auth.uid == userId &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+        allow list: if isVerified() &&
+          request.auth.uid == userId &&
+          resource.data.userUid == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(noteId) &&
+          isVerified() &&
+          request.auth.uid == userId &&
+          isValidSavedKitchenNote(incoming()) &&
+          incoming().id == noteId &&
+          incoming().userUid == userId &&
+          incoming().createdAt == request.time &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(userId) &&
+          isValidId(noteId) &&
+          isVerified() &&
+          request.auth.uid == userId &&
+          existing().userUid == request.auth.uid &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+      }
+    }
+  }
+}

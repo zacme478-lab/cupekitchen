@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Indomie Stand Icon">
+  <rect width="512" height="512" rx="96" fill="#C81E1E" />
+  <circle cx="256" cy="256" r="196" fill="#FAF8F5" opacity="0.1" />
+  <!-- Steam wisps -->
+  <path d="M196 154c-10-18 8-32 0-50M256 142c-10-20 8-34 0-54M316 154c-10-18 8-32 0-50" stroke="#FBBF24" stroke-width="16" stroke-linecap="round" fill="none" />
+  <!-- Noodle wave -->
+  <path d="M144 248c18-24 38-24 56 0s38 24 56 0 38-24 56 0 38 24 56 0" stroke="#FBBF24" stroke-width="18" stroke-linecap="round" fill="none" />
+  <!-- Bowl -->
+  <path d="M116 264h280c-8 82-64 134-140 134s-132-52-140-134Z" fill="#FAF8F5" />
+  <rect x="196" y="388" width="120" height="22" rx="11" fill="#FAF8F5" />
+  <!-- Garnish dot -->
+  <circle cx="256" cy="224" r="16" fill="#FAF8F5" />
+</svg>

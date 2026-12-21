@@ -1,0 +1,6 @@
+{
+  "name": "Mama T's Indomie & Grill — UI Campus",
+  "description": "Campus Indomie stand website in University of Ibadan with direct booking portal, custom bowl builder, simple bank transfer checkout, and live vendor order dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
