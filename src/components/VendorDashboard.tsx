@@ -1104,7 +1104,7 @@ export function VendorDashboard({
   // --- Stand Owner Access Gate ---
   if (vendorStatusLoading) {
     return (
-      <main className="max-w-[900px] mx-auto px-4 sm:px-6 py-16">
+      <main className="w-full min-w-0 max-w-[900px] mx-auto px-4 sm:px-6 py-16">
         <div className="pop-card p-6 text-sm font-medium text-[#52525B] inline-block">
           Checking stand dashboard access...
         </div>
@@ -1114,7 +1114,7 @@ export function VendorDashboard({
 
   if (!hasVendorAccess) {
     return (
-      <main className="max-w-[560px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
+      <main className="w-full min-w-0 max-w-[560px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
         <div className="pop-card bg-white p-6 sm:p-8">
           {vendorApiAvailable && !vendorPinConfigured ? (
             <>
@@ -1348,7 +1348,7 @@ export function VendorDashboard({
   }
 
   return (
-    <main className="max-w-[1200px] mx-auto px-4 sm:px-6 pt-8 pb-16 sm:py-10">
+    <main className="w-full min-w-0 max-w-[1200px] mx-auto px-4 sm:px-6 pt-8 pb-16 sm:py-10">
       {/* Header Bar */}
       <div className="flex flex-col gap-4 p-4 sm:p-6 mb-8 rounded-2xl bg-white/90 backdrop-blur-md border border-white shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
